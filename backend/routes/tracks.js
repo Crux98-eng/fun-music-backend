@@ -5,6 +5,7 @@ const dotenv = require('dotenv');
 const cloudinary = require('cloudinary').v2;
 const multer = require('multer');
 const streamifier = require('streamifier');
+const path = require('path');
 
 dotenv.config();
 
@@ -15,13 +16,37 @@ cloudinary.config({
   api_secret: process.env.CLOUDINARY_API_SECRET 
 });
 
-// Multer in-memory storage for file buffering
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 100 * 1024 * 1024 } });
 
-function uploadBufferToCloudinary(buffer, filename) {
+// // Multer in-memory storage for file buffering
+ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 100 * 1024 * 1024 } });
+
+function getExtension(originalName, mimetype) {
+  const extFromName = (originalName && path.extname(originalName)) ? path.extname(originalName).replace(/^\./, '').toLowerCase() : '';
+  if (extFromName) return extFromName;
+  if (!mimetype) return '';
+  const mimeMap = {
+    'audio/mpeg': 'mp3',
+    'audio/mp3': 'mp3',
+    'audio/wav': 'wav',
+    'audio/x-wav': 'wav',
+    'audio/x-m4a': 'm4a',
+    'audio/mp4': 'm4a'
+  };
+  return mimeMap[mimetype] || '';
+}
+
+function uploadBufferToCloudinary(buffer, originalName, mimetype) {
   return new Promise((resolve, reject) => {
+    const ext = getExtension(originalName, mimetype);
+    const uploadOptions = { resource_type: 'raw', folder: 'tracks' };
+    // If we can determine an extension (mp3), ask Cloudinary to use that format
+    if (ext) uploadOptions.format = ext;
+    // Preserve original filename when possible (Cloudinary will still ensure uniqueness)
+    uploadOptions.use_filename = true;
+    uploadOptions.unique_filename = false;
+
     const uploadStream = cloudinary.uploader.upload_stream(
-      { resource_type: 'raw', folder: 'tracks' },
+      uploadOptions,
       (error, result) => {
         if (error) return reject(error);
         resolve(result);
@@ -42,6 +67,7 @@ router.get('/', async (req, res, next) => {
   }
 });
 
+
 // POST /api/tracks - add new track
 // Accepts either a multipart/form-data file field named `file`, or a JSON body with `url`.
 router.post('/', upload.single('file'), async (req, res, next) => {
@@ -57,7 +83,7 @@ router.post('/', upload.single('file'), async (req, res, next) => {
     // If a file was uploaded, upload it to Cloudinary and set the track URL
     if (req.file && req.file.buffer) {
       const file = req.file;
-      const result = await uploadBufferToCloudinary(file.buffer, file.originalname);
+      const result = await uploadBufferToCloudinary(file.buffer, file.originalname, file.mimetype);
       finalUrl = result.secure_url;
       cloudinaryPublicId = result.public_id;
     }
@@ -76,6 +102,8 @@ router.post('/', upload.single('file'), async (req, res, next) => {
     next(err);
   }
 });
+
+
 
 // DELETE /api/tracks/:id - delete track by id (also removes file from Cloudinary when available)
 router.delete('/:id', async (req, res, next) => {
